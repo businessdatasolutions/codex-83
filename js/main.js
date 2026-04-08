@@ -22,6 +22,71 @@ document.addEventListener('DOMContentLoaded', () => {
     };
     const unlockedRooms = { room1: false, room2: false, room3: false, room4: false, room5: false };
     let activePuzzleInstance = null;
+    let agentAvailable = false;
+
+    // Check if the Claude agent backend is available
+    if (typeof AgentClient !== 'undefined') {
+        AgentClient.checkStatus()
+            .then(status => {
+                agentAvailable = status.apiKeyConfigured;
+                if (agentAvailable) {
+                    console.log("[Main.js] W.O.P.R. AI agent subsystem: ONLINE");
+                } else {
+                    console.log("[Main.js] W.O.P.R. AI agent subsystem: API KEY NOT CONFIGURED");
+                }
+            })
+            .catch(() => {
+                console.log("[Main.js] W.O.P.R. AI agent subsystem: OFFLINE (server not running)");
+            });
+    }
+
+    /**
+     * Gather current game state snapshot for the agent.
+     */
+    function getGameStateSnapshot() {
+        const roomSnapshot = {};
+        for (const rId in rooms) {
+            if (rooms.hasOwnProperty(rId)) {
+                const r = rooms[rId];
+                roomSnapshot[rId] = {
+                    name: r.name,
+                    description: r.description,
+                    puzzleType: r.puzzleType || 'unknown',
+                    unlocked: unlockedRooms[rId] || false,
+                    completed: r.completed || false,
+                };
+            }
+        }
+        return {
+            currentRoomId,
+            timeLeft,
+            rooms: roomSnapshot,
+        };
+    }
+
+    /**
+     * Send a message to the W.O.P.R. managed agent and display the response.
+     */
+    async function queryAgent(message) {
+        if (!agentAvailable) {
+            UIManager.appendToTerminal("W.O.P.R. AI SUBSYSTEM OFFLINE. Server not running or API key not configured.", "error-message");
+            UIManager.appendToTerminal("Start the server with: npm start (and set ANTHROPIC_API_KEY in .env)", "system-message");
+            return;
+        }
+
+        UIManager.appendToTerminal("W.O.P.R.: PROCESSING QUERY...", "system-message");
+        UIManager.disableTerminalInput();
+
+        try {
+            const response = await AgentClient.sendMessage(message, getGameStateSnapshot());
+            UIManager.appendToTerminal(`W.O.P.R.: ${response}`, "system-message highlight");
+        } catch (err) {
+            UIManager.appendToTerminal(`W.O.P.R. COMM ERROR: ${err.message}`, "error-message");
+        } finally {
+            UIManager.enableTerminalInput();
+            UIManager.focusTerminalInput();
+        }
+    }
 
     const bootSequenceLines = [
         "W.O.P.R. BIOS V3.8 INITIALIZING...", "MEMORY TEST: 65536K OK", "CPU: ZILOG Z80 @ 4MHZ - OPERATIONAL",
@@ -194,6 +259,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 UIManager.appendToTerminal("  GOTO <room_id>      - Navigate to a room (e.g., GOTO room1).");
                 UIManager.appendToTerminal("  SOLVE <answer>      - Attempt to solve the current room's puzzle.");
                 UIManager.appendToTerminal("  LOOK                - Describe the current room and puzzle.");
+                UIManager.appendToTerminal("  ASK <message>       - Query the W.O.P.R. AI for guidance.");
+                UIManager.appendToTerminal("  HINT                - Request a hint for the current room.");
                 UIManager.appendToTerminal("  WHOAMI              - Display user status.");
                 UIManager.appendToTerminal("  CLEAR               - Clear terminal screen.");
                 UIManager.appendToTerminal("  MAP                 - Toggle tactical map display.");
@@ -302,6 +369,22 @@ document.addEventListener('DOMContentLoaded', () => {
             case 'clear':
                 UIManager.clearTerminal();
                 UIManager.appendToTerminal("Terminal display cleared. Type 'HELP' for commands.", "system-message");
+                break;
+            case 'ask':
+                if (args.length === 0) {
+                    UIManager.appendToTerminal("Usage: ASK <your question>  — Query the W.O.P.R. AI subsystem.", 'system-message');
+                } else {
+                    queryAgent(args.join(' '));
+                }
+                break;
+            case 'hint':
+                if (!currentRoomObj) {
+                    UIManager.appendToTerminal("No active room. Use GOTO to enter a room first.", 'system-message');
+                } else if (currentRoomObj.completed) {
+                    UIManager.appendToTerminal(`Room ${currentRoomObj.name} already completed. No hint needed.`, 'system-message');
+                } else {
+                    queryAgent(`I need a hint for the puzzle in ${currentRoomObj.name}. I'm in ${currentRoomId}.`);
+                }
                 break;
             default:
                 UIManager.appendToTerminal(`COMMAND UNRECOGNIZED: '${commandStr}'. Type 'HELP'.`, 'error-message');
